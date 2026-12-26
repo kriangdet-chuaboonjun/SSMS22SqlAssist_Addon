@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -24,6 +25,7 @@ namespace SqlAssist.Settings
         private readonly CheckBox _favorites = Check("ไม่ลบรายการโปรดตอนล้างอัตโนมัติ (Protect Favorites)");
         private readonly CheckBox _redact = Check("ปกปิดรหัสผ่านและข้อมูลลับใน SQL (Sensitive Data Redaction)");
         private readonly TextBlock _size = Note("");
+        private readonly NumberField[] _numbers;
 
         public HistoryOptionsPage(QueryHistoryOptions options)
         {
@@ -40,14 +42,21 @@ namespace SqlAssist.Settings
             _favorites.IsChecked = options.ProtectFavorites;
             _redact.IsChecked = options.RedactSensitiveData;
 
+            _numbers = new[]
+            {
+                new NumberField("จำนวนรายการสูงสุด", _maxEntries, QueryHistoryOptions.MinEntries, QueryHistoryOptions.MaxEntriesLimit),
+                new NumberField("จำนวนวันที่เก็บ", _retention, 1, QueryHistoryOptions.MaxRetentionDays),
+                new NumberField("ขนาด SQL สูงสุด", _maxSize, 1, QueryHistoryOptions.MaxSqlKilobytesLimit),
+            };
+
             var panel = new StackPanel { Margin = new Thickness(12) };
             panel.Children.Add(_enabled);
             panel.Children.Add(Note("เก็บ SQL ที่รันพร้อมเวลา Server Database และสถานะ ไว้ที่ " + QueryHistoryService.Store.FilePath +
                 " เท่านั้น ไม่ส่งไปที่ AI Provider หรือบริการภายนอกใด และไม่เก็บ connection string, token หรือรหัสผ่านของ connection"));
             panel.Children.Add(Line());
-            panel.Children.Add(Field("จำนวนรายการสูงสุด (Maximum History Entries)", _maxEntries));
-            panel.Children.Add(Field("เก็บไว้กี่วัน (Retention Days)", _retention));
-            panel.Children.Add(Field("ขนาด SQL สูงสุดต่อรายการ (KB)", _maxSize));
+            panel.Children.Add(Field("จำนวนรายการสูงสุด (Maximum History Entries)", _maxEntries, _numbers[0].Hint));
+            panel.Children.Add(Field("เก็บไว้กี่วัน (Retention Days)", _retention, _numbers[1].Hint));
+            panel.Children.Add(Field("ขนาด SQL สูงสุดต่อรายการ (KB)", _maxSize, _numbers[2].Hint));
             panel.Children.Add(Note("SQL ที่ยาวกว่านี้จะเก็บเฉพาะส่วนต้นและทำเครื่องหมายไว้"));
             panel.Children.Add(_favorites);
             panel.Children.Add(Line());
@@ -72,12 +81,30 @@ namespace SqlAssist.Settings
             Loaded += (s, e) => ShowSize();
         }
 
-        /// <summary>Copies the controls into the settings; the message says what must be corrected first, null when all is well.</summary>
-        public string Apply(QueryHistoryOptions options)
+        /// <summary>Marks the fields that must be corrected and says what is wrong with each; empty when all is well.</summary>
+        public List<string> Validate() => _numbers.Where(n => !n.Check()).Select(n => n.Name + " " + n.Range).ToList();
+
+        /// <summary>Puts the caret in the first field that must be corrected.</summary>
+        public void FocusProblem()
         {
-            if (!TryRead(_maxEntries, QueryHistoryOptions.MinEntries, QueryHistoryOptions.MaxEntriesLimit, out int entries, out string problem)) return "จำนวนรายการสูงสุด " + problem;
-            if (!TryRead(_retention, 1, QueryHistoryOptions.MaxRetentionDays, out int days, out problem)) return "จำนวนวันที่เก็บ " + problem;
-            if (!TryRead(_maxSize, 1, QueryHistoryOptions.MaxSqlKilobytesLimit, out int size, out problem)) return "ขนาด SQL สูงสุด " + problem;
+            var box = _numbers.FirstOrDefault(n => !n.TryRead(out _))?.Box;
+            if (box == null) return;
+            box.BringIntoView();
+            box.Focus();
+            box.SelectAll();
+        }
+
+        /// <summary>The page as it stands, valid or not, to tell whether anything was changed.</summary>
+        public string State() => string.Join("\n", new object[]
+        {
+            _enabled.IsChecked, _maxEntries.Text, _retention.Text, _maxSize.Text, _failed.IsChecked, _cancelled.IsChecked, _production.IsChecked,
+            _favorites.IsChecked, _redact.IsChecked, _servers.Text, "|", _databases.Text,
+        });
+
+        /// <summary>Copies the controls into the settings; false (and nothing copied) while <see cref="Validate"/> finds something.</summary>
+        public bool Apply(QueryHistoryOptions options)
+        {
+            if (!_numbers[0].TryRead(out int entries) || !_numbers[1].TryRead(out int days) || !_numbers[2].TryRead(out int size)) return false;
             options.Enabled = _enabled.IsChecked == true;
             options.MaxEntries = entries;
             options.RetentionDays = days;
@@ -92,14 +119,46 @@ namespace SqlAssist.Settings
                 list.Clear();
                 list.AddRange(box.Text.Split('\r', '\n').Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
             }
-            return null;
+            return true;
         }
 
-        private static bool TryRead(TextBox box, int min, int max, out int value, out string problem)
+        /// <summary>A number with its allowed range beside it; the same line turns into the warning, so nothing moves.</summary>
+        private sealed class NumberField
         {
-            bool ok = int.TryParse(box.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
-            problem = ok ? null : "ต้องเป็นตัวเลข " + min.ToString("N0") + " ถึง " + max.ToString("N0");
-            return ok;
+            private readonly int _min, _max;
+
+            public NumberField(string name, TextBox box, int min, int max)
+            {
+                Name = name; Box = box; _min = min; _max = max;
+                Range = "ต้องเป็นตัวเลข " + min.ToString("N0") + " ถึง " + max.ToString("N0");
+                Hint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+                Mark(true);
+                box.LostKeyboardFocus += (s, e) => Quietly("number", () => Check());
+                box.TextChanged += (s, e) => Quietly("number", () => { if (TryRead(out _)) Mark(true); });
+            }
+
+            public string Name { get; }
+            public string Range { get; }
+            public TextBox Box { get; }
+            public TextBlock Hint { get; }
+
+            public bool TryRead(out int value) =>
+                int.TryParse(Box.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= _min && value <= _max;
+
+            public bool Check()
+            {
+                bool ok = TryRead(out _);
+                Mark(ok);
+                return ok;
+            }
+
+            private void Mark(bool ok)
+            {
+                Hint.Text = ok ? _min.ToString("N0") + " ถึง " + _max.ToString("N0") : "⚠ " + Range;
+                Hint.Opacity = ok ? 0.68 : 1;
+                Hint.FontWeight = ok ? FontWeights.Normal : FontWeights.SemiBold;
+                System.Windows.Automation.AutomationProperties.SetHelpText(Box, Hint.Text);
+            }
         }
 
         private void ShowSize() => Run("Query History: size", async () =>
@@ -174,12 +233,25 @@ namespace SqlAssist.Settings
                 MessageBox.Show("ทำรายการไม่สำเร็จ: " + ex.Message, "SqlAssist", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
-        internal static UIElement Field(string label, FrameworkElement control)
+        /// <summary>For handlers that run on every key: logged only, a message each time would be worse than the failure.</summary>
+        internal static void Quietly(string what, Action action)
+        {
+            try { action(); }
+            catch (Exception ex) { Log.Error("Options: " + what, ex); }
+        }
+        internal static UIElement Field(string label, FrameworkElement control, UIElement beside = null)
         {
             var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
             System.Windows.Automation.AutomationProperties.SetName(control, label);
-            row.Children.Add(control);
+            if (beside == null) row.Children.Add(control);
+            else
+            {
+                var line = new WrapPanel();
+                line.Children.Add(control);
+                line.Children.Add(beside);
+                row.Children.Add(line);
+            }
             return row;
         }
         private static TextBox Number() => new TextBox { Width = 140, HorizontalAlignment = HorizontalAlignment.Left, MaxLength = 9, Height = 32, Padding = new Thickness(8, 0, 8, 0) };

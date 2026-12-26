@@ -143,6 +143,43 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <!-- The details line under an option: a quiet line that opens the long explanation. -->
+  <Style x:Key="SettingsDetails" TargetType="Expander">
+    <Setter Property="Foreground" Value="{DynamicResource {x:Static vs:EnvironmentColors.ToolWindowTextBrushKey}}" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Expander">
+          <StackPanel>
+            <ToggleButton x:Name="Header" HorizontalAlignment="Left" Content="{TemplateBinding Header}" Foreground="{TemplateBinding Foreground}"
+                          AutomationProperties.HelpText="{Binding Path=(AutomationProperties.HelpText), RelativeSource={RelativeSource TemplatedParent}}"
+                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                          FocusVisualStyle="{StaticResource AssistantHeaderKeyboardFocus}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border Background="Transparent" Padding="0,4,8,4">
+                    <StackPanel Orientation="Horizontal">
+                      <Path x:Name="Chevron" Data="M0,0 L4,4 L0,8" StrokeThickness="1.5" Stroke="{TemplateBinding Foreground}" Width="8" Height="8"
+                            VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" />
+                      <ContentPresenter x:Name="HeaderText" Margin="6,0,0,0" VerticalAlignment="Center" TextElement.FontSize="12" />
+                    </StackPanel>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90" /></Setter.Value></Setter></Trigger>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderText" Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" /></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter x:Name="Body" Visibility="Collapsed" />
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style TargetType="TabControl">
     <Setter Property="Template">
       <Setter.Value>
