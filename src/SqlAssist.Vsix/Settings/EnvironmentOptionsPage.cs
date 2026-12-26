@@ -152,6 +152,13 @@ namespace SqlAssist.Settings
                 choice.Margin = new Thickness(0, 0, 8, 6);
                 choice.ToolTip = tip;
                 AutomationProperties.SetName(choice, tip);
+                // The wheel scrolls the page; over a closed list it would change the setting unnoticed.
+                choice.PreviewMouseWheel += (s, e) =>
+                {
+                    if (((ComboBox)s).IsDropDownOpen) return;
+                    e.Handled = true;
+                    display.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
+                };
                 display.Children.Add(choice);
             }
             foreach (var box in new[] { _name, _server, _database, _status })
@@ -174,8 +181,8 @@ namespace SqlAssist.Settings
             _position.SelectionChanged += (s, e) => Changed();
             _style.SelectionChanged += (s, e) => Changed();
             _height.SelectionChanged += (s, e) => Changed();
-            _profileGrid.SelectionChanged += (s, e) => ShowPreview();
-            _ruleGrid.SelectionChanged += (s, e) => UpdateRuleButtons();
+            _profileGrid.SelectionChanged += (s, e) => Quietly("environment preview", ShowPreview);
+            _ruleGrid.SelectionChanged += (s, e) => Quietly("rule buttons", UpdateRuleButtons);
             _testServer.KeyDown += TestOnEnter;
             _testDatabase.KeyDown += TestOnEnter;
             Show(settings);
@@ -249,6 +256,7 @@ namespace SqlAssist.Settings
 
         private void FillLists(int profile = -1, int rule = -1)
         {
+            _testResult.Visibility = Visibility.Collapsed;   // it names a rule by its place, which may have changed
             _filling = true;   // the list is empty for a moment: a button disabled then would lose the keyboard focus
             _profiles.Clear();
             foreach (var p in _settings.Profiles) _profiles.Add(new ProfileRow(p));
@@ -601,6 +609,9 @@ namespace SqlAssist.Settings
             return new DataGridTemplateColumn { Header = "Environment", Width = width, CellTemplate = new DataTemplate { VisualTree = badge } };
         }
 
+        /// <summary>The badge shows the label, which may be cut off in the table.</summary>
+        private static string NameAndLabel(string name, EnvironmentProfile profile) => profile == null || profile.DisplayName == name ? name : name + " (" + profile.DisplayName + ")";
+
         private sealed class ProfileRow
         {
             public ProfileRow(EnvironmentProfile profile) { Profile = profile; Badge = EnvironmentUi.Badge(profile.DisplayName, profile.Color); }
@@ -609,7 +620,7 @@ namespace SqlAssist.Settings
             public string Name => Profile.Name;
             public string Production => Profile.IsProduction ? "✔" : "";
             public bool Shown => Profile.ShowIndicator;
-            public string Tip => Profile.Name + ", สี " + Profile.Color + (Profile.IsProduction ? ", Production" : "") + (Shown ? "" : ", ไม่แสดงแถบสีในหน้า query");
+            public string Tip => NameAndLabel(Profile.Name, Profile) + ", สี " + Profile.Color + (Profile.IsProduction ? ", Production" : "") + (Shown ? "" : ", ไม่แสดงแถบสีในหน้า query");
             public override string ToString() => Tip;   // screen readers
         }
 
@@ -617,9 +628,10 @@ namespace SqlAssist.Settings
         {
             public event PropertyChangedEventHandler PropertyChanged;
             private readonly EnvironmentRule _rule;
+            private readonly EnvironmentProfile _profile;
             public RuleRow(EnvironmentRule rule, int priority, EnvironmentProfile profile)
             {
-                _rule = rule; Priority = priority;
+                _rule = rule; _profile = profile; Priority = priority;
                 Badge = EnvironmentUi.Badge(profile?.DisplayName ?? rule.Environment ?? "?", profile?.Color);
             }
             public int Priority { get; }
@@ -633,7 +645,7 @@ namespace SqlAssist.Settings
             }
             public string Tip => ToString();
             public string SwitchName => "เปิดใช้ Rule " + Priority;
-            public override string ToString() => "Rule " + Priority + ": " + _rule.Environment + ", Server " + Server + ", Database " + Database;   // screen readers
+            public override string ToString() => "Rule " + Priority + ": " + NameAndLabel(_rule.Environment, _profile) + ", Server " + Server + ", Database " + Database;   // screen readers
             private static string Pattern(PatternKind kind, string pattern) => string.IsNullOrWhiteSpace(pattern) ? "*" : kind == PatternKind.Wildcard ? pattern : kind + ": " + pattern;
         }
     }
