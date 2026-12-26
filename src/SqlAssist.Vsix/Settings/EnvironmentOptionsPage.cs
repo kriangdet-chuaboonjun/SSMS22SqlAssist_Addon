@@ -33,7 +33,7 @@ namespace SqlAssist.Settings
         };
 
         private EnvironmentSettings _settings;
-        private bool _loading;
+        private bool _loading, _filling;
         private readonly StackPanel _body = new StackPanel();
         private readonly TextBlock _unreadable = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12),
             Text = "⚠ อ่านการตั้งค่า Environment ที่บันทึกไว้ไม่ได้ ของเดิมจะถูกเก็บไว้ตามเดิมจนกว่าจะกด Import หรือ Restore Defaults ระหว่างนี้ทุก Server เป็น UNKNOWN และถ้าเปิด Exclude Production ไว้จะไม่บันทึกประวัติเลย" };
@@ -45,6 +45,8 @@ namespace SqlAssist.Settings
         private readonly ObservableCollection<ProfileRow> _profiles = new ObservableCollection<ProfileRow>();
         private readonly ObservableCollection<RuleRow> _rules = new ObservableCollection<RuleRow>();
         private readonly DataGrid _profileGrid, _ruleGrid;
+        /// <summary>The buttons that act on the selected rule, each with whether it can act on the one at an index.</summary>
+        private readonly List<(Button Button, Func<int, bool> Works, string WhenNot)> _ruleButtons = new List<(Button, Func<int, bool>, string)>();
         private readonly TextBox _testServer = new TextBox { Width = 190 }, _testDatabase = new TextBox { Width = 150 };
         private readonly TextBlock _testResult = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         private readonly Border _preview = new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 4, 0, 10) };
@@ -99,7 +101,21 @@ namespace SqlAssist.Settings
             panel.Children.Add(new TextBlock { Text = "Environment Rules", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) });
             panel.Children.Add(Note("ตรวจจากบนลงล่าง ใช้ Rule แรกที่ตรง ไม่พบให้เป็น UNKNOWN ตัวอย่างที่ให้มาปิดอยู่ทั้งหมด แก้ให้ตรงกับ Server จริงแล้วจึงเปิดใช้"));
             panel.Children.Add(_ruleGrid);
-            panel.Children.Add(Buttons(("เพิ่ม", AddRule), ("แก้ไข", EditRule), ("ลบ", DeleteRule), ("เลื่อนขึ้น", () => Move(-1)), ("เลื่อนลง", () => Move(1)), ("เปิด / ปิด", ToggleRule)));
+            var ruleButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            ruleButtons.Children.Add(HistoryOptionsPage.Button("เพิ่ม", AddRule));
+            void OnRule(string text, Action action, Func<int, bool> works = null, string whenNot = null)
+            {
+                var button = HistoryOptionsPage.Button(text, action);
+                ToolTipService.SetShowOnDisabled(button, true);
+                _ruleButtons.Add((button, works ?? (i => true), whenNot));
+                ruleButtons.Children.Add(button);
+            }
+            OnRule("แก้ไข", EditRule);
+            OnRule("ลบ", DeleteRule);
+            OnRule("เลื่อนขึ้น", () => Move(-1), i => i > 0, "Rule นี้อยู่บนสุดแล้ว");
+            OnRule("เลื่อนลง", () => Move(1), i => i < _rules.Count - 1, "Rule นี้อยู่ล่างสุดแล้ว");
+            OnRule("เปิด / ปิด", ToggleRule);
+            panel.Children.Add(ruleButtons);
             var test = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             test.Children.Add(new TextBlock { Text = "ทดสอบ: Server", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
             test.Children.Add(_testServer);
@@ -121,6 +137,7 @@ namespace SqlAssist.Settings
             _style.SelectionChanged += (s, e) => Changed();
             _height.ValueChanged += (s, e) => Changed();
             _profileGrid.SelectionChanged += (s, e) => ShowPreview();
+            _ruleGrid.SelectionChanged += (s, e) => UpdateRuleButtons();
             Show(settings);
         }
 
@@ -174,6 +191,7 @@ namespace SqlAssist.Settings
 
         private void FillLists(int profile = -1, int rule = -1)
         {
+            _filling = true;   // the list is empty for a moment: a button disabled then would lose the keyboard focus
             _profiles.Clear();
             foreach (var p in _settings.Profiles) _profiles.Add(new ProfileRow(p));
             _rules.Clear();
@@ -181,7 +199,25 @@ namespace SqlAssist.Settings
             if (profile < 0) profile = _settings.Profiles.FindIndex(p => p.IsProduction);
             _profileGrid.SelectedIndex = Math.Min(Math.Max(0, profile), _profiles.Count - 1);
             _ruleGrid.SelectedIndex = Math.Min(rule, _rules.Count - 1);
+            _filling = false;
+            UpdateRuleButtons();
             ShowPreview();
+        }
+
+        /// <summary>A button that would do nothing is disabled, and its tooltip says why.</summary>
+        private void UpdateRuleButtons()
+        {
+            if (_filling) return;
+            int index = _ruleGrid.SelectedIndex;
+            bool focused = false;
+            foreach (var (button, works, whenNot) in _ruleButtons)
+            {
+                bool enabled = index >= 0 && works(index);
+                focused |= button.IsKeyboardFocused && !enabled;
+                button.IsEnabled = enabled;
+                button.ToolTip = enabled ? null : index >= 0 ? whenNot : _rules.Count == 0 ? "ยังไม่มี Rule" : "เลือก Rule ในตารางก่อน";
+            }
+            if (focused) _ruleGrid.Focus();   // e.g. moved to the top with the keyboard
         }
 
         private void ShowPreview()
