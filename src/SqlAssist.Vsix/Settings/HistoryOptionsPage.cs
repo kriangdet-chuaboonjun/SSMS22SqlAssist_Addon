@@ -53,6 +53,14 @@ namespace SqlAssist.Settings
             panel.Children.Add(_enabled);
             panel.Children.Add(Note("เก็บ SQL ที่รันพร้อมเวลา Server Database และสถานะ ไว้ที่ " + QueryHistoryService.Store.FilePath +
                 " เท่านั้น ไม่ส่งไปที่ AI Provider หรือบริการภายนอกใด และไม่เก็บ connection string, token หรือรหัสผ่านของ connection"));
+            var page = panel;
+            panel = new StackPanel();   // what only matters while the history is on
+            var label = new Style(typeof(TextBlock));
+            // A mask, not Opacity: descriptions carry their own, and must stay fainter than the labels.
+            label.Triggers.Add(new Trigger { Property = IsEnabledProperty, Value = false, Setters = { new Setter(OpacityMaskProperty, new SolidColorBrush(Color.FromArgb(150, 0, 0, 0))) } });
+            panel.Resources.Add(typeof(TextBlock), label);
+            panel.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(CheckBox.IsChecked)) { Source = _enabled });
+            page.Children.Add(panel);
             panel.Children.Add(Line());
             panel.Children.Add(Field("จำนวนรายการสูงสุด (Maximum History Entries)", _maxEntries, _numbers[0].Hint));
             panel.Children.Add(Field("เก็บไว้กี่วัน (Retention Days)", _retention, _numbers[1].Hint));
@@ -71,6 +79,7 @@ namespace SqlAssist.Settings
             panel.Children.Add(Note("เปิด: แทนรหัสผ่านที่ตรวจพบด้วย '***' ก่อนเขียนลงไฟล์ ถ้าไม่แน่ใจว่าปกปิดได้ครบจะไม่บันทึก script นั้น\n" +
                 "ปิด: script ที่ตรวจพบข้อมูลลับจะไม่ถูกบันทึกเลย\n" +
                 "ตรวจไม่พบ: ค่าลับที่ไม่มีชื่อกำกับ เช่น INSERT INTO Users VALUES ('bob', 'รหัส')"));
+            panel = page;
             panel.Children.Add(Line());
             panel.Children.Add(_size);
             var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -79,10 +88,14 @@ namespace SqlAssist.Settings
             panel.Children.Add(buttons);
             Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Loaded += (s, e) => ShowSize();
+            // A warning about a field that cannot be used stops nothing (see Validate), so it is not shown either.
+            _enabled.Checked += (s, e) => Quietly("history on", () => { foreach (var number in _numbers) number.Check(); });
+            _enabled.Unchecked += (s, e) => Quietly("history off", () => { foreach (var number in _numbers) number.Mark(true); });
         }
 
         /// <summary>Marks the fields that must be corrected and says what is wrong with each; empty when all is well.</summary>
-        public List<string> Validate() => _numbers.Where(n => !n.Check()).Select(n => n.Name + " " + n.Range).ToList();
+        /// <remarks>While the history is off its fields cannot be corrected, so they stop nothing; <see cref="Apply"/> then keeps the old number.</remarks>
+        public List<string> Validate() => _enabled.IsChecked != true ? new List<string>() : _numbers.Where(n => !n.Check()).Select(n => n.Name + " " + n.Range).ToList();
 
         /// <summary>Puts the caret in the first field that must be corrected.</summary>
         public void FocusProblem()
@@ -104,7 +117,10 @@ namespace SqlAssist.Settings
         /// <summary>Copies the controls into the settings; false (and nothing copied) while <see cref="Validate"/> finds something.</summary>
         public bool Apply(QueryHistoryOptions options)
         {
-            if (!_numbers[0].TryRead(out int entries) || !_numbers[1].TryRead(out int days) || !_numbers[2].TryRead(out int size)) return false;
+            bool on = _enabled.IsChecked == true;
+            if (!_numbers[0].TryRead(out int entries)) { if (on) return false; entries = options.MaxEntries; }
+            if (!_numbers[1].TryRead(out int days)) { if (on) return false; days = options.RetentionDays; }
+            if (!_numbers[2].TryRead(out int size)) { if (on) return false; size = options.MaxSqlKilobytes; }
             options.Enabled = _enabled.IsChecked == true;
             options.MaxEntries = entries;
             options.RetentionDays = days;
@@ -133,7 +149,7 @@ namespace SqlAssist.Settings
                 Range = "ต้องเป็นตัวเลข " + min.ToString("N0") + " ถึง " + max.ToString("N0");
                 Hint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
                 Mark(true);
-                box.LostKeyboardFocus += (s, e) => Quietly("number", () => Check());
+                box.LostKeyboardFocus += (s, e) => Quietly("number", () => { if (box.IsEnabled) Check(); });   // disabling it takes the focus as well
                 box.TextChanged += (s, e) => Quietly("number", () => { if (TryRead(out _)) Mark(true); });
             }
 
@@ -152,7 +168,7 @@ namespace SqlAssist.Settings
                 return ok;
             }
 
-            private void Mark(bool ok)
+            public void Mark(bool ok)
             {
                 Hint.Text = ok ? _min.ToString("N0") + " ถึง " + _max.ToString("N0") : "⚠ " + Range;
                 Hint.Opacity = ok ? 0.68 : 1;
